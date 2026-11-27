@@ -1,9 +1,9 @@
 import { useRef, useState } from "react";
 
 const MODEL_OPTIONS = [
-  "gemini-2.5-flash",
-  "gemini-2.5-pro",
-  "gemini-2.0-flash",
+  "gemini-3.8-flash",
+  "gemini-3.5-flash",
+  "gemini-3.1-pro",
 ];
 
 export default function Sidebar({
@@ -169,7 +169,7 @@ export default function Sidebar({
                 onChange={(e) => {
                   const val = e.target.value;
                   onConfigChange({
-                    model: val === "__custom__" ? config.customModel || "gemini-2.5-flash-lite" : val,
+                    model: val === "__custom__" ? config.customModel || "gemini-3.1-flash-lite" : val,
                   });
                 }}
               >
@@ -188,7 +188,7 @@ export default function Sidebar({
                 <input
                   type="text"
                   value={config.model}
-                  placeholder="e.g. gemini-2.5-flash-lite"
+                  placeholder="e.g. gemini-3.1-flash-lite"
                   onChange={(e) =>
                     onConfigChange({ model: e.target.value, customModel: e.target.value })
                   }
@@ -203,7 +203,7 @@ export default function Sidebar({
                 onChange={(e) => onConfigChange({ embeddingModel: e.target.value })}
               >
                 <option value="gemini-embedding-001">gemini-embedding-001</option>
-                <option value="text-embedding-004">text-embedding-004</option>
+                <option value="gemini-embedding-2">gemini-embedding-2</option>
               </select>
             </label>
 

@@ -10,6 +10,7 @@ import pytest
 from app import create_app
 from rag.config import KeyPool, Settings
 from rag.document_loader import chunk_text, extract_text_from_bytes
+from rag.pipeline import RAGPipeline
 from rag.vector_store import VectorStore
 
 
@@ -97,7 +98,7 @@ def test_key_pool_rotation_and_failover():
 
     def _op(client: _FakeClient) -> str:
         used_keys.append(client.models.key)
-        return client.models.generate_content(model="gemini-2.5-flash", contents="hi").text
+        return client.models.generate_content(model="gemini-3.8-flash", contents="hi").text
 
     result = pool.execute_with_rotation(_op)
     assert "good_key_5678" in result
@@ -161,3 +162,42 @@ def test_api_endpoints_end_to_end(tmp_path: Path):
     assert del_res.status_code == 200
     docs_after = client.get("/api/documents").get_json()
     assert docs_after["stats"]["document_count"] == 0
+
+
+def test_transient_503_retry_and_model_fallback(tmp_path: Path):
+    calls: list[str] = []
+
+    class _OverloadedModels(_FakeModels):
+        def generate_content(self, *, model: str, contents: str, config=None):
+            calls.append(model)
+            if model == "gemini-3.8-flash":
+                raise RuntimeError("503 UNAVAILABLE: This model is currently experiencing high demand.")
+            return SimpleNamespace(text=f"Fallback response from {model}")
+
+    class _OverloadedClient:
+        def __init__(self, key: str) -> None:
+            self.models = _OverloadedModels(key=key)
+
+    settings = Settings(
+        api_keys=["test_key_1234"],
+        generation_model="gemini-3.8-flash",
+        fallback_models=["gemini-3.5-flash"],
+        data_dir=tmp_path,
+    )
+    pool = KeyPool(
+        keys=settings.api_keys,
+        client_factory=lambda k: _OverloadedClient(k),
+        retry_delays=(0.0, 0.0),
+    )
+    pipeline = RAGPipeline(settings=settings, key_pool=pool, vector_store=VectorStore(tmp_path))
+    result = pipeline.query("Hello?")
+
+    assert result["model"] == "gemini-3.5-flash"
+    assert "Fallback response from gemini-3.5-flash" in result["answer"]
+    # Retried primary model 3 times (1 initial + 2 retries) before falling back
+    assert calls == [
+        "gemini-3.8-flash",
+        "gemini-3.8-flash",
+        "gemini-3.8-flash",
+        "gemini-3.5-flash",
+    ]

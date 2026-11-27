@@ -3,7 +3,7 @@
 A clean, modular Python + Gemini API (`google-genai`) Retrieval-Augmented Generation (RAG) starter with a **React.js + Vite** web interface, streaming responses, inline source citations, and multi-key rotation.
 
 ## Features
-- **Official Gemini SDK (`google-genai`)**: Uses `gemini-2.5-flash` (configurable) for generation and `gemini-embedding-001` (`RETRIEVAL_DOCUMENT` / `RETRIEVAL_QUERY`) for semantic search.
+- **Official Gemini SDK (`google-genai`)**: Uses `gemini-3.8-flash` (configurable) for generation and `gemini-embedding-001` (`RETRIEVAL_DOCUMENT` / `RETRIEVAL_QUERY`) for semantic search.
 - **Multi-Key Rotation & 429 Failover**: Configure one `GEMINI_API_KEY` or multiple `GEMINI_API_KEYS` in `.env` (or in the Web UI) for automatic round-robin & rate-limit failover.
 - **Multi-Format Document Ingestion**: Upload `.pdf`, `.docx`, `.txt`, `.md`, `.csv`, `.json`, `.py`, `.log` files or paste raw text directly.
 - **Persistent Local Vector Store**: Fast normalized NumPy cosine-similarity search stored in `data/` (`embeddings.npy` + `metadata.json`), with zero heavy database setup.

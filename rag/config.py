@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, TypeVar
@@ -47,7 +48,10 @@ class Settings:
     """Application configuration loaded from environment variables."""
 
     api_keys: list[str] = field(default_factory=list)
-    generation_model: str = "gemini-2.5-flash"
+    generation_model: str = "gemini-3.8-flash"
+    fallback_models: list[str] = field(
+        default_factory=lambda: ["gemini-3.5-flash", "gemini-3.1-flash-lite"]
+    )
     embedding_model: str = "gemini-embedding-001"
     chunk_size: int = 900
     chunk_overlap: int = 150
@@ -66,9 +70,17 @@ def get_settings() -> Settings:
         if single not in keys:
             keys.append(single)
 
+    raw_fallbacks = os.getenv("GEMINI_FALLBACK_MODELS")
+    fallbacks = (
+        _parse_key_string(raw_fallbacks)
+        if raw_fallbacks is not None
+        else ["gemini-3.5-flash", "gemini-3.1-flash-lite"]
+    )
+
     return Settings(
         api_keys=keys,
-        generation_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+        generation_model=os.getenv("GEMINI_MODEL", "gemini-3.8-flash"),
+        fallback_models=fallbacks,
         embedding_model=os.getenv("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001"),
         host=os.getenv("HOST", "127.0.0.1"),
         port=int(os.getenv("PORT", "8000")),
@@ -90,19 +102,37 @@ def _is_retryable_key_error(exc: Exception) -> bool:
     return any(m in msg for m in markers)
 
 
+def is_transient_server_error(exc: Exception) -> bool:
+    """Return True if an exception indicates temporary Gemini API overload or unavailability."""
+    msg = str(exc).lower()
+    markers = (
+        "503",
+        "unavailable",
+        "high demand",
+        "overloaded",
+        "500",
+        "504",
+        "deadline_exceeded",
+        "try again later",
+    )
+    return any(m in msg for m in markers)
+
+
 class KeyPool:
-    """Thread-safe pool of Gemini API keys with round-robin selection and failover."""
+    """Thread-safe pool of Gemini API keys with round-robin selection, failover, and backoff."""
 
     def __init__(
         self,
         keys: list[str] | None = None,
         client_factory: Callable[[str], genai.Client] | None = None,
+        retry_delays: tuple[float, ...] = (1.0, 2.0),
     ) -> None:
         self._lock = threading.Lock()
         self._keys: list[str] = list(keys or [])
         self._index = 0
         self._clients: dict[str, genai.Client] = {}
         self._client_factory = client_factory or (lambda k: genai.Client(api_key=k))
+        self._retry_delays = retry_delays
 
     @property
     def has_keys(self) -> bool:
@@ -145,7 +175,7 @@ class KeyPool:
         return client
 
     def execute_with_rotation(self, fn: Callable[[genai.Client], T]) -> T:
-        """Run `fn(client)` using round-robin key selection with failover across keys."""
+        """Run `fn(client)` with round-robin key rotation and backoff on 503/429 errors."""
         with self._lock:
             if not self._keys:
                 raise RuntimeError(
@@ -156,14 +186,27 @@ class KeyPool:
             self._index = (start + 1) % len(self._keys)
 
         last_exc: Exception | None = None
-        for key in ordered_keys:
-            client = self._get_client_for_key(key)
-            try:
-                return fn(client)
-            except Exception as exc:
-                last_exc = exc
-                if not _is_retryable_key_error(exc) or len(ordered_keys) == 1:
-                    raise
+        max_attempts = 1 + len(self._retry_delays)
+        for attempt in range(max_attempts):
+            saw_transient = False
+            for key in ordered_keys:
+                client = self._get_client_for_key(key)
+                try:
+                    return fn(client)
+                except Exception as exc:
+                    last_exc = exc
+                    key_err = _is_retryable_key_error(exc)
+                    transient = is_transient_server_error(exc)
+                    if transient:
+                        saw_transient = True
+                    if not (key_err or transient):
+                        raise
+
+            if not saw_transient or attempt >= len(self._retry_delays):
+                break
+            delay = self._retry_delays[attempt]
+            if delay > 0:
+                time.sleep(delay)
 
         assert last_exc is not None
         raise last_exc

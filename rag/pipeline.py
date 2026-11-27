@@ -9,7 +9,7 @@ from typing import Iterator, Sequence
 
 from google.genai import types
 
-from .config import DEFAULT_SYSTEM_PROMPT, KeyPool, Settings
+from .config import DEFAULT_SYSTEM_PROMPT, KeyPool, Settings, is_transient_server_error
 from .document_loader import Chunk, chunk_text, extract_text_from_bytes
 from .vector_store import SearchResult, VectorStore
 
@@ -161,6 +161,29 @@ class RAGPipeline:
         parts.append(f"### User Question\n{question}")
         return "\n\n".join(parts)
 
+    def _model_candidates(self, primary_model: str) -> list[str]:
+        candidates = [primary_model]
+        for fb in self.settings.fallback_models:
+            if fb and fb not in candidates:
+                candidates.append(fb)
+        return candidates
+
+    def _call_with_model_fallback(self, primary_model: str, build_call):
+        """Execute a Gemini generation call, falling back across models on 503/404 errors."""
+        last_exc: Exception | None = None
+        for candidate in self._model_candidates(primary_model):
+            try:
+                result = self.key_pool.execute_with_rotation(build_call(candidate))
+                return result, candidate
+            except Exception as exc:
+                last_exc = exc
+                msg = str(exc).lower()
+                can_fallback = is_transient_server_error(exc) or "404" in msg or "not_found" in msg
+                if not can_fallback:
+                    raise
+        assert last_exc is not None
+        raise last_exc
+
     def query(
         self,
         question: str,
@@ -184,24 +207,27 @@ class RAGPipeline:
         )
         prompt = self.build_prompt(question=question, sources=sources, history=history)
 
-        def _call(client):
-            resp = client.models.generate_content(
-                model=gen_model,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=sys_instruction,
-                    temperature=temp,
-                ),
-            )
-            return resp.text or ""
+        def _build_call(target_model: str):
+            def _call(client):
+                resp = client.models.generate_content(
+                    model=target_model,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        system_instruction=sys_instruction,
+                        temperature=temp,
+                    ),
+                )
+                return resp.text or ""
 
-        answer = self.key_pool.execute_with_rotation(_call)
+            return _call
+
+        answer, used_model = self._call_with_model_fallback(gen_model, _build_call)
         latency_ms = int((time.perf_counter() - started) * 1000)
 
         return {
             "answer": answer,
             "sources": [asdict(s) for s in sources],
-            "model": gen_model,
+            "model": used_model,
             "latency_ms": latency_ms,
         }
 
@@ -230,21 +256,26 @@ class RAGPipeline:
 
         prompt = self.build_prompt(question=question, sources=sources, history=history)
 
-        def _open_and_prime_stream(client):
-            stream_iter = iter(
-                client.models.generate_content_stream(
-                    model=gen_model,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        system_instruction=sys_instruction,
-                        temperature=temp,
-                    ),
+        def _build_stream_call(target_model: str):
+            def _open_and_prime_stream(client):
+                stream_iter = iter(
+                    client.models.generate_content_stream(
+                        model=target_model,
+                        contents=prompt,
+                        config=types.GenerateContentConfig(
+                            system_instruction=sys_instruction,
+                            temperature=temp,
+                        ),
+                    )
                 )
-            )
-            first_chunk = next(stream_iter, None)
-            return first_chunk, stream_iter
+                first_chunk = next(stream_iter, None)
+                return first_chunk, stream_iter
 
-        first_chunk, stream_iter = self.key_pool.execute_with_rotation(_open_and_prime_stream)
+            return _open_and_prime_stream
+
+        (first_chunk, stream_iter), used_model = self._call_with_model_fallback(
+            gen_model, _build_stream_call
+        )
         if first_chunk is not None:
             first_text = getattr(first_chunk, "text", None)
             if first_text:
@@ -256,4 +287,4 @@ class RAGPipeline:
                 yield {"type": "chunk", "text": text}
 
         latency_ms = int((time.perf_counter() - started) * 1000)
-        yield {"type": "done", "model": gen_model, "latency_ms": latency_ms}
+        yield {"type": "done", "model": used_model, "latency_ms": latency_ms}

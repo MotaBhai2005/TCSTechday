@@ -18,8 +18,8 @@ export default function App() {
   const [toasts, setToasts] = useState([]);
 
   const [config, setConfig] = useState({
-    model: "gemini-2.5-flash",
-    customModel: "gemini-2.5-flash-lite",
+    model: "gemini-3.8-flash",
+    customModel: "gemini-3.1-flash-lite",
     embeddingModel: "gemini-embedding-001",
     topK: 5,
     temperature: 0.2,
@@ -202,7 +202,7 @@ export default function App() {
         body: JSON.stringify({
           question,
           top_k: config.topK,
-          model: config.model || "gemini-2.5-flash",
+          model: config.model || "gemini-3.8-flash",
           embedding_model: config.embeddingModel,
           temperature: config.temperature,
           system_prompt: config.systemPrompt.trim() || null,

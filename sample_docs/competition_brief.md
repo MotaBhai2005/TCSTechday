@@ -16,6 +16,6 @@ Teams are evaluated across four weighted dimensions:
 - Ensure at least one reproducible test suite (`pytest`) passes cleanly.
 
 ## Recommended Configuration
-- Default generation model: `gemini-2.5-flash` for low-latency reasoning, or `gemini-2.5-pro` for complex multi-document synthesis.
+- Default generation model: `gemini-3.8-flash` for low-latency reasoning, or `gemini-3.1-pro` for complex multi-document synthesis.
 - Default embedding model: `gemini-embedding-001` with `RETRIEVAL_DOCUMENT` at index time and `RETRIEVAL_QUERY` at query time.
 - Recommended chunk size: `900` characters with `150` characters overlap.

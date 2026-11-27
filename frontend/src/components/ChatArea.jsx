@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { renderMarkdown } from "../utils/markdown.js";
+import ReactMarkdown from "react-markdown";
+import rehypeKatex from "rehype-katex";
+import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 
 const STARTER_PROMPTS = [
   {
@@ -15,6 +18,46 @@ const STARTER_PROMPTS = [
     prompt: "What Gemini models and chunk settings are recommended?",
   },
 ];
+
+function normalizeMath(text) {
+  if (!text) return "";
+  // Normalize \[...\] and \(...\) delimiters so remark-math + KaTeX render them cleanly
+  return text
+    .replace(/\\\[([\s\S]*?)\\\]/g, (_, expr) => `\n$$\n${expr.trim()}\n$$\n`)
+    .replace(/\\\(([\s\S]*?)\\\)/g, (_, expr) => `$${expr.trim()}$`);
+}
+
+function renderWithCitations(children) {
+  if (typeof children === "string") {
+    const parts = children.split(/(\[Source:[^\]]+\])/g);
+    if (parts.length === 1) return children;
+    return parts.map((part, idx) =>
+      part.startsWith("[Source:") && part.endsWith("]") ? (
+        <span key={idx} className="citation-pill">
+          {part.slice(1, -1)}
+        </span>
+      ) : (
+        part
+      )
+    );
+  }
+  if (Array.isArray(children)) {
+    return children.map((child, idx) =>
+      typeof child === "string" ? (
+        <span key={idx}>{renderWithCitations(child)}</span>
+      ) : (
+        child
+      )
+    );
+  }
+  return children;
+}
+
+const MARKDOWN_COMPONENTS = {
+  p: ({ children }) => <p>{renderWithCitations(children)}</p>,
+  li: ({ children }) => <li>{renderWithCitations(children)}</li>,
+  td: ({ children }) => <td>{renderWithCitations(children)}</td>,
+};
 
 export default function ChatArea({
   messages,
@@ -104,10 +147,15 @@ export default function ChatArea({
                         </p>
                       </div>
                     ) : msg.content ? (
-                      <div
-                        className="msg-body"
-                        dangerouslySetInnerHTML={{ __html: renderMarkdown(msg.content) }}
-                      />
+                      <div className="msg-body">
+                        <ReactMarkdown
+                          remarkPlugins={[remarkGfm, remarkMath]}
+                          rehypePlugins={[rehypeKatex]}
+                          components={MARKDOWN_COMPONENTS}
+                        >
+                          {normalizeMath(msg.content)}
+                        </ReactMarkdown>
+                      </div>
                     ) : (
                       <div className="msg-body">
                         <span className="muted">Retrieving context &amp; thinking...</span>
@@ -119,7 +167,10 @@ export default function ChatArea({
                         <summary>Retrieved Sources ({msg.sources.length})</summary>
                         <div className="sources-list">
                           {msg.sources.map((src, idx) => (
-                            <div key={`${src.doc_id}-${src.chunk_index}-${idx}`} className="source-card">
+                            <div
+                              key={`${src.doc_id}-${src.chunk_index}-${idx}`}
+                              className="source-card"
+                            >
                               <div className="source-card-header">
                                 <span>
                                   {src.filename} • Chunk #{src.chunk_index}
